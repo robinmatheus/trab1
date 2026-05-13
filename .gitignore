@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Estado e logs do agente em runtime
+/tmp/home_monitor_state.json
+/tmp/home_monitor_agent.log
+
+# Sistema operacional
+.DS_Store
+Thumbs.db
+
+# Editores
+.vscode/
+.idea/
+*.swp
+
+# Capturas de tela (caso prefira manter fora do repo)
+# docs/*.png

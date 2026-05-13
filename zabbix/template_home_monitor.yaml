@@ -1,0 +1,829 @@
+zabbix_export:
+  version: '6.4'
+  template_groups:
+    - uuid: 3b3a257915a3439d95845650a1874c33
+      name: Templates/Modules
+  templates:
+    - uuid: 424030144d3b469c841c2420c5a467ee
+      template: 'HOME-MONITOR-MIB'
+      name: 'Home Monitor SNMP'
+      description: |
+        Template para o dispositivo HomeMonitor descrito pela HOME-MONITOR-MIB
+        (enterprises.9999).
+
+        Monitora temperatura/umidade externas e por comodo, estado e
+        contagem de ativacoes do ar condicionado e do umidificador,
+        configuracoes (setpoints), uptime do dispositivo, IP, nome,
+        e alarmes de falha de sensor.
+
+        Disciplina: Gerencia de Redes - PUCRS
+        Autor: Matheus Robin
+      groups:
+        - name: Templates/Modules
+      macros:
+        - macro: '{$SNMP.COMMUNITY}'
+          value: public
+          description: 'Comunidade SNMPv2c read-only usada nos items.'
+        - macro: '{$HM.TEMP.MAX.WARN}'
+          value: '32'
+          description: 'Temperatura externa em graus Celsius acima da qual dispara o trigger WARNING.'
+        - macro: '{$HM.HUM.MAX.WARN}'
+          value: '85'
+          description: 'Umidade externa em % acima da qual dispara o trigger AVERAGE.'
+        - macro: '{$HM.ROOM.TEMP.MAX.WARN}'
+          value: '32'
+          description: 'Temperatura por comodo em graus Celsius acima da qual dispara o trigger AVERAGE.'
+      valuemaps:
+        - uuid: 5e3e9f4d0cae4d77a01e0ae89030944b
+          name: 'HomeMonitor on-off state'
+          mappings:
+            - value: '0'
+              newvalue: 'off'
+            - value: '1'
+              newvalue: 'on'
+        - uuid: 6786f9676b284151aad361a916f85b4b
+          name: 'HomeMonitor TruthValue'
+          mappings:
+            - value: '1'
+              newvalue: 'true'
+            - value: '2'
+              newvalue: 'false'
+
+      items:
+        # ============================================================
+        # Performance group (.1.x)
+        # ============================================================
+        - uuid: 80d79deafe0445ac9f5fa405e3879a00
+          name: 'External temperature'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.1.1.0'
+          key: 'home.external.temperature'
+          delay: 30s
+          history: 90d
+          trends: 365d
+          value_type: FLOAT
+          units: '°C'
+          description: 'externalTemperature em graus Celsius (multiplicado por 0.1 a partir dos decimos retornados pelo agente).'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: environment
+            - tag: fcaps
+              value: performance
+          triggers:
+            - uuid: 8c1947a0029b497eb9f834748272eb6f
+              expression: 'last(/HOME-MONITOR-MIB/home.external.temperature)>{$HM.TEMP.MAX.WARN}'
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: 'last(/HOME-MONITOR-MIB/home.external.temperature)<({$HM.TEMP.MAX.WARN}-2)'
+              name: 'High external temperature on {HOST.NAME}'
+              priority: WARNING
+              description: |
+                A temperatura externa ultrapassou o limite definido em
+                {$HM.TEMP.MAX.WARN} graus C. Recupera quando cai 2 C
+                abaixo do limite (histerese).
+              tags:
+                - tag: component
+                  value: environment
+                - tag: scope
+                  value: thresholds
+
+        - uuid: fb7744e9a85b4b77ab616e7a9ef57136
+          name: 'External humidity'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.1.2.0'
+          key: 'home.external.humidity'
+          delay: 30s
+          history: 90d
+          trends: 365d
+          value_type: FLOAT
+          units: '%'
+          description: 'externalHumidity em porcentagem (multiplicada por 0.1).'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: environment
+            - tag: fcaps
+              value: performance
+          triggers:
+            - uuid: 1c08d7bb45414e65a627b743547f799d
+              expression: 'last(/HOME-MONITOR-MIB/home.external.humidity)>{$HM.HUM.MAX.WARN}'
+              name: 'High external humidity on {HOST.NAME}'
+              priority: AVERAGE
+              description: 'A umidade externa ultrapassou o limite definido em {$HM.HUM.MAX.WARN} %.'
+              tags:
+                - tag: component
+                  value: environment
+
+        - uuid: b3204281d2b44d4f80fc429bdd09f37a
+          name: 'System uptime'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.1.3.0'
+          key: 'home.device.uptime'
+          delay: 1m
+          history: 30d
+          trends: '0'
+          value_type: FLOAT
+          units: uptime
+          description: 'systemUptime em segundos (TimeTicks/100).'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.01'
+          tags:
+            - tag: component
+              value: system
+            - tag: fcaps
+              value: performance
+          triggers:
+            - uuid: 005dcb73fc234fe3986d5c4c1304178b
+              expression: 'nodata(/HOME-MONITOR-MIB/home.device.uptime,5m)=1'
+              name: 'Device unreachable: no SNMP data for 5 minutes on {HOST.NAME}'
+              priority: HIGH
+              description: 'O agente SNMP nao retornou systemUptime nos ultimos 5 minutos.'
+              tags:
+                - tag: component
+                  value: availability
+                - tag: scope
+                  value: fault
+
+        # ============================================================
+        # Configuration group (.2.x)
+        # ============================================================
+        - uuid: fbe221128d674359b7e337c975feb978
+          name: 'Air conditioner state'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.2.1.0'
+          key: 'home.ac.state'
+          delay: 30s
+          history: 90d
+          trends: '0'
+          value_type: UNSIGNED
+          valuemap:
+            name: 'HomeMonitor on-off state'
+          description: 'airConditionerState (read-write). 0 = off, 1 = on.'
+          tags:
+            - tag: component
+              value: actuator
+            - tag: fcaps
+              value: configuration
+
+        - uuid: c63c1464bae14ba484a6c5aeed3e1f61
+          name: 'Humidifier state'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.2.2.0'
+          key: 'home.hum.state'
+          delay: 30s
+          history: 90d
+          trends: '0'
+          value_type: UNSIGNED
+          valuemap:
+            name: 'HomeMonitor on-off state'
+          description: 'humidifierState (read-write). 0 = off, 1 = on.'
+          tags:
+            - tag: component
+              value: actuator
+            - tag: fcaps
+              value: configuration
+
+        - uuid: f3f79e22ab9c4b92a2c581f565573555
+          name: 'Setpoint: temperature max'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.2.3.0'
+          key: 'home.set.temp.max'
+          delay: 5m
+          history: 90d
+          trends: 365d
+          value_type: FLOAT
+          units: '°C'
+          description: 'setTempMax (read-write) em graus Celsius (mult 0.1).'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: configuration
+            - tag: fcaps
+              value: configuration
+
+        - uuid: cec42db2b2484e02838e81d07d7cc520
+          name: 'Setpoint: temperature min'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.2.4.0'
+          key: 'home.set.temp.min'
+          delay: 5m
+          history: 90d
+          trends: 365d
+          value_type: FLOAT
+          units: '°C'
+          description: 'setTempMin (read-write) em graus Celsius (mult 0.1).'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: configuration
+            - tag: fcaps
+              value: configuration
+
+        - uuid: 8dd7ce015aec4518bf2427596f547171
+          name: 'Setpoint: humidity max'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.2.5.0'
+          key: 'home.set.hum.max'
+          delay: 5m
+          history: 90d
+          trends: 365d
+          value_type: FLOAT
+          units: '%'
+          description: 'setHumidityMax (read-write) em porcentagem (mult 0.1).'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: configuration
+            - tag: fcaps
+              value: configuration
+
+        - uuid: dfbf567ab8c04e40ac0f3cfcd2593a01
+          name: 'Setpoint: humidity min'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.2.6.0'
+          key: 'home.set.hum.min'
+          delay: 5m
+          history: 90d
+          trends: 365d
+          value_type: FLOAT
+          units: '%'
+          description: 'setHumidityMin (read-write) em porcentagem (mult 0.1).'
+          preprocessing:
+            - type: MULTIPLIER
+              parameters:
+                - '0.1'
+          tags:
+            - tag: component
+              value: configuration
+            - tag: fcaps
+              value: configuration
+
+        - uuid: d47e9c3737a54a4d94ded8d8977fb715
+          name: 'Device name'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.2.7.0'
+          key: 'home.device.name'
+          delay: 30s
+          history: 30d
+          value_type: CHAR
+          description: 'deviceName (read-write). Nome amigavel configurado para o dispositivo.'
+          tags:
+            - tag: component
+              value: configuration
+            - tag: fcaps
+              value: configuration
+
+        - uuid: f64a9c0bc4e64d5ba744a37510e3033f
+          name: 'Device IP address'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.2.8.0'
+          key: 'home.device.ip'
+          delay: 30s
+          history: 30d
+          value_type: CHAR
+          description: 'deviceIpAddress reportado pelo dispositivo.'
+          tags:
+            - tag: component
+              value: configuration
+            - tag: fcaps
+              value: configuration
+
+        # ============================================================
+        # Accounting group (.3.x)
+        # ============================================================
+        - uuid: 6feab55e2ba34488816f984277c23bdd
+          name: 'Air conditioner: activation count'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.3.1.0'
+          key: 'home.ac.activations'
+          delay: 1m
+          history: 90d
+          trends: 365d
+          value_type: UNSIGNED
+          units: ''
+          description: 'airConditionerActivationCount (Counter32). Numero acumulado de vezes que o AC foi ligado.'
+          tags:
+            - tag: component
+              value: actuator
+            - tag: fcaps
+              value: accounting
+
+        - uuid: e1f081ed7484489c8eab67f1f32fcf3d
+          name: 'Humidifier: activation count'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.3.2.0'
+          key: 'home.hum.activations'
+          delay: 1m
+          history: 90d
+          trends: 365d
+          value_type: UNSIGNED
+          units: ''
+          description: 'humidifierActivationCount (Counter32). Numero acumulado de vezes que o umidificador foi ligado.'
+          tags:
+            - tag: component
+              value: actuator
+            - tag: fcaps
+              value: accounting
+
+        # ============================================================
+        # Fault group (.4.x)
+        # ============================================================
+        - uuid: 2903d744a5934e69ac9041a02414a965
+          name: 'Sensor failure alarm'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.4.1.0'
+          key: 'home.fault.flag'
+          delay: 30s
+          history: 90d
+          trends: '0'
+          value_type: UNSIGNED
+          valuemap:
+            name: 'HomeMonitor TruthValue'
+          description: 'sensorFailureAlarm (TruthValue). 1 = true (falha detectada), 2 = false (operacao normal).'
+          tags:
+            - tag: component
+              value: fault
+            - tag: fcaps
+              value: fault
+          triggers:
+            - uuid: 888f41d4b75347faaa72a6fad2184fde
+              expression: 'last(/HOME-MONITOR-MIB/home.fault.flag)=1'
+              recovery_mode: RECOVERY_EXPRESSION
+              recovery_expression: 'last(/HOME-MONITOR-MIB/home.fault.flag)=2'
+              name: 'Sensor failure on {HOST.NAME}'
+              priority: HIGH
+              description: 'O dispositivo reportou falha em pelo menos um sensor. Verificar lastAlarmDescription para detalhes.'
+              tags:
+                - tag: component
+                  value: fault
+                - tag: scope
+                  value: fault
+
+        - uuid: 2fd42e4d63b74a4dac8dc90a1746152e
+          name: 'Last alarm description'
+          type: SNMP_AGENT
+          snmp_oid: '.1.3.6.1.4.1.9999.4.2.0'
+          key: 'home.fault.msg'
+          delay: 30s
+          history: 90d
+          value_type: CHAR
+          description: 'lastAlarmDescription. Texto descritivo do ultimo alarme registrado.'
+          tags:
+            - tag: component
+              value: fault
+            - tag: fcaps
+              value: fault
+
+      # ============================================================
+      # LLD: roomTable (objeto tabular)
+      # ============================================================
+      discovery_rules:
+        - uuid: 74e60499d25b4153a478e7ee0476467b
+          name: 'Discover monitored rooms'
+          type: SNMP_AGENT
+          snmp_oid: 'discovery[{#ROOM_NAME},.1.3.6.1.4.1.9999.1.4.1.2,{#ROOM_INDEX},.1.3.6.1.4.1.9999.1.4.1.1]'
+          key: 'home.room.discovery'
+          delay: 30s
+          lifetime: 7d
+          description: |
+            Descobre dinamicamente as linhas da roomTable.
+            Para cada comodo cria items para temperatura, umidade e ocupacao
+            e prototypes de triggers correspondentes.
+          item_prototypes:
+            - uuid: 3322d3ad337e4ab1bb553720bbda8e8c
+              name: 'Room [{#ROOM_NAME}]: name'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.9999.1.4.1.2.{#SNMPINDEX}'
+              key: 'home.room.name[{#SNMPINDEX}]'
+              delay: 30s
+              history: 30d
+              value_type: CHAR
+              description: 'roomName.{#SNMPINDEX}'
+              tags:
+                - tag: component
+                  value: room
+                - tag: room
+                  value: '{#ROOM_NAME}'
+
+            - uuid: cde51e6a66c041af868e4061adf8543f
+              name: 'Room [{#ROOM_NAME}]: temperature'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.9999.1.4.1.3.{#SNMPINDEX}'
+              key: 'home.room.temperature[{#SNMPINDEX}]'
+              delay: 30s
+              history: 90d
+              trends: 365d
+              value_type: FLOAT
+              units: '°C'
+              description: 'roomTemperature.{#SNMPINDEX} em graus Celsius (mult 0.1).'
+              preprocessing:
+                - type: MULTIPLIER
+                  parameters:
+                    - '0.1'
+              tags:
+                - tag: component
+                  value: room
+                - tag: room
+                  value: '{#ROOM_NAME}'
+                - tag: fcaps
+                  value: performance
+              trigger_prototypes:
+                - uuid: d1a581769b8f490e9ef3c3c76b98ae68
+                  expression: 'last(/HOME-MONITOR-MIB/home.room.temperature[{#SNMPINDEX}])>{$HM.ROOM.TEMP.MAX.WARN}'
+                  name: 'High temperature in room {#ROOM_NAME} on {HOST.NAME}'
+                  priority: AVERAGE
+                  description: 'A temperatura do comodo {#ROOM_NAME} ultrapassou o limite {$HM.ROOM.TEMP.MAX.WARN} graus C.'
+                  tags:
+                    - tag: component
+                      value: room
+                    - tag: room
+                      value: '{#ROOM_NAME}'
+
+            - uuid: f036f93360d847a69941cb4ffddaa9ae
+              name: 'Room [{#ROOM_NAME}]: humidity'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.9999.1.4.1.4.{#SNMPINDEX}'
+              key: 'home.room.humidity[{#SNMPINDEX}]'
+              delay: 30s
+              history: 90d
+              trends: 365d
+              value_type: FLOAT
+              units: '%'
+              description: 'roomHumidity.{#SNMPINDEX} em porcentagem (mult 0.1).'
+              preprocessing:
+                - type: MULTIPLIER
+                  parameters:
+                    - '0.1'
+              tags:
+                - tag: component
+                  value: room
+                - tag: room
+                  value: '{#ROOM_NAME}'
+                - tag: fcaps
+                  value: performance
+
+            - uuid: 66e2a0f412984057b86c2ac103d15d5f
+              name: 'Room [{#ROOM_NAME}]: occupied'
+              type: SNMP_AGENT
+              snmp_oid: '.1.3.6.1.4.1.9999.1.4.1.5.{#SNMPINDEX}'
+              key: 'home.room.occupied[{#SNMPINDEX}]'
+              delay: 30s
+              history: 30d
+              trends: '0'
+              value_type: UNSIGNED
+              valuemap:
+                name: 'HomeMonitor TruthValue'
+              description: 'roomOccupied.{#SNMPINDEX} (TruthValue).'
+              tags:
+                - tag: component
+                  value: room
+                - tag: room
+                  value: '{#ROOM_NAME}'
+
+      # ============================================================
+      # Dashboard do template
+      # ============================================================
+      dashboards:
+        - uuid: 0c9bdff132814133b98cb833506e98b7
+          name: 'Home Monitor Dashboard'
+          pages:
+            - name: Overview
+              widgets:
+                # Layout em grid 24 colunas (Zabbix 6.4)
+                # Linha 1 (y=0, h=4): indicadores grandes externos
+                - type: item
+                  name: 'External temperature'
+                  x: '0'
+                  y: '0'
+                  width: '8'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'HOME-MONITOR-MIB'
+                        key: 'home.external.temperature'
+
+                - type: item
+                  name: 'External humidity'
+                  x: '8'
+                  y: '0'
+                  width: '8'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'HOME-MONITOR-MIB'
+                        key: 'home.external.humidity'
+
+                - type: item
+                  name: 'Air conditioner'
+                  x: '16'
+                  y: '0'
+                  width: '4'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'HOME-MONITOR-MIB'
+                        key: 'home.ac.state'
+
+                - type: item
+                  name: 'Humidifier'
+                  x: '20'
+                  y: '0'
+                  width: '4'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'HOME-MONITOR-MIB'
+                        key: 'home.hum.state'
+
+                # Linha 2 (y=4, h=3): informacoes secundarias
+                - type: item
+                  name: 'Sensor failure'
+                  x: '0'
+                  y: '4'
+                  width: '6'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'HOME-MONITOR-MIB'
+                        key: 'home.fault.flag'
+
+                - type: item
+                  name: 'Device uptime'
+                  x: '6'
+                  y: '4'
+                  width: '6'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'HOME-MONITOR-MIB'
+                        key: 'home.device.uptime'
+
+                - type: item
+                  name: 'Device name'
+                  x: '12'
+                  y: '4'
+                  width: '6'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'HOME-MONITOR-MIB'
+                        key: 'home.device.name'
+
+                - type: item
+                  name: 'Device IP'
+                  x: '18'
+                  y: '4'
+                  width: '6'
+                  height: '3'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'HOME-MONITOR-MIB'
+                        key: 'home.device.ip'
+
+                # Linha 3 (y=7, h=6): graficos de temperatura/umidade externas
+                - type: svggraph
+                  name: 'Temperature: external vs. setpoints'
+                  x: '0'
+                  y: '7'
+                  width: '12'
+                  height: '6'
+                  fields:
+                    - type: STRING
+                      name: 'ds.0.color'
+                      value: 'E65660'
+                    - type: STRING
+                      name: 'ds.0.hosts.0'
+                      value: '*'
+                    - type: STRING
+                      name: 'ds.0.items.0'
+                      value: 'External temperature'
+                    - type: STRING
+                      name: 'ds.1.color'
+                      value: 'F7941D'
+                    - type: STRING
+                      name: 'ds.1.hosts.0'
+                      value: '*'
+                    - type: STRING
+                      name: 'ds.1.items.0'
+                      value: 'Setpoint: temperature max'
+                    - type: STRING
+                      name: 'ds.2.color'
+                      value: '4DB6AC'
+                    - type: STRING
+                      name: 'ds.2.hosts.0'
+                      value: '*'
+                    - type: STRING
+                      name: 'ds.2.items.0'
+                      value: 'Setpoint: temperature min'
+
+                - type: svggraph
+                  name: 'Humidity: external vs. setpoints'
+                  x: '12'
+                  y: '7'
+                  width: '12'
+                  height: '6'
+                  fields:
+                    - type: STRING
+                      name: 'ds.0.color'
+                      value: '2196F3'
+                    - type: STRING
+                      name: 'ds.0.hosts.0'
+                      value: '*'
+                    - type: STRING
+                      name: 'ds.0.items.0'
+                      value: 'External humidity'
+                    - type: STRING
+                      name: 'ds.1.color'
+                      value: 'F7941D'
+                    - type: STRING
+                      name: 'ds.1.hosts.0'
+                      value: '*'
+                    - type: STRING
+                      name: 'ds.1.items.0'
+                      value: 'Setpoint: humidity max'
+                    - type: STRING
+                      name: 'ds.2.color'
+                      value: '4DB6AC'
+                    - type: STRING
+                      name: 'ds.2.hosts.0'
+                      value: '*'
+                    - type: STRING
+                      name: 'ds.2.items.0'
+                      value: 'Setpoint: humidity min'
+
+                # Linha 4 (y=13, h=6): graficos dos comodos (LLD)
+                - type: svggraph
+                  name: 'Rooms: temperature (LLD)'
+                  x: '0'
+                  y: '13'
+                  width: '8'
+                  height: '6'
+                  fields:
+                    - type: STRING
+                      name: 'ds.0.hosts.0'
+                      value: '*'
+                    - type: STRING
+                      name: 'ds.0.items.0'
+                      value: 'Room *: temperature'
+
+                - type: svggraph
+                  name: 'Rooms: humidity (LLD)'
+                  x: '8'
+                  y: '13'
+                  width: '8'
+                  height: '6'
+                  fields:
+                    - type: STRING
+                      name: 'ds.0.hosts.0'
+                      value: '*'
+                    - type: STRING
+                      name: 'ds.0.items.0'
+                      value: 'Room *: humidity'
+
+                - type: svggraph
+                  name: 'Rooms: occupancy (LLD)'
+                  x: '16'
+                  y: '13'
+                  width: '8'
+                  height: '6'
+                  fields:
+                    - type: STRING
+                      name: 'ds.0.hosts.0'
+                      value: '*'
+                    - type: STRING
+                      name: 'ds.0.items.0'
+                      value: 'Room *: occupied'
+
+                # Linha 5 (y=19, h=4): problemas + contadores
+                - type: problems
+                  name: 'Active problems'
+                  x: '0'
+                  y: '19'
+                  width: '16'
+                  height: '4'
+                  fields:
+                    - type: INTEGER
+                      name: show_tags
+                      value: '3'
+
+                - type: item
+                  name: 'AC activations'
+                  x: '16'
+                  y: '19'
+                  width: '4'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'HOME-MONITOR-MIB'
+                        key: 'home.ac.activations'
+
+                - type: item
+                  name: 'Humidifier activations'
+                  x: '20'
+                  y: '19'
+                  width: '4'
+                  height: '4'
+                  fields:
+                    - type: ITEM
+                      name: itemid
+                      value:
+                        host: 'HOME-MONITOR-MIB'
+                        key: 'home.hum.activations'
+
+      tags:
+        - tag: class
+          value: snmp
+        - tag: target
+          value: home-monitor
+
+  # ============================================================
+  # Graficos (top-level)
+  # ============================================================
+  graphs:
+    - uuid: 5a221c1c264e45efb17570d7b7293869
+      name: 'Home Monitor: external temperature & humidity'
+      width: '900'
+      height: '300'
+      graph_items:
+        - color: E65660
+          drawtype: BOLD_LINE
+          item:
+            host: 'HOME-MONITOR-MIB'
+            key: 'home.external.temperature'
+        - color: 2196F3
+          drawtype: BOLD_LINE
+          sortorder: '1'
+          yaxisside: RIGHT
+          item:
+            host: 'HOME-MONITOR-MIB'
+            key: 'home.external.humidity'
+
+    - uuid: c9af78cc59cc445bac72bc55e6122018
+      name: 'Home Monitor: actuator states'
+      width: '900'
+      height: '250'
+      type: STACKED
+      graph_items:
+        - color: 4DB6AC
+          drawtype: FILLED_REGION
+          item:
+            host: 'HOME-MONITOR-MIB'
+            key: 'home.ac.state'
+        - color: F7941D
+          drawtype: FILLED_REGION
+          sortorder: '1'
+          item:
+            host: 'HOME-MONITOR-MIB'
+            key: 'home.hum.state'
+
+    - uuid: 52e8b5e026534a5eb5c75d2c3097c1e6
+      name: 'Home Monitor: activation counters'
+      width: '900'
+      height: '250'
+      graph_items:
+        - color: 4DB6AC
+          drawtype: BOLD_LINE
+          item:
+            host: 'HOME-MONITOR-MIB'
+            key: 'home.ac.activations'
+        - color: F7941D
+          drawtype: BOLD_LINE
+          sortorder: '1'
+          item:
+            host: 'HOME-MONITOR-MIB'
+            key: 'home.hum.activations'

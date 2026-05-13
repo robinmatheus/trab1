@@ -1,0 +1,302 @@
+HOME-MONITOR-MIB DEFINITIONS ::= BEGIN
+
+IMPORTS
+    OBJECT-TYPE,
+    MODULE-IDENTITY,
+    Integer32,
+    Counter32,
+    Gauge32,
+    TimeTicks,
+    IpAddress,
+    enterprises
+        FROM SNMPv2-SMI
+    DisplayString,
+    TruthValue
+        FROM SNMPv2-TC;
+
+-- =========================================================
+-- Definicao do modulo
+-- =========================================================
+
+homeMonitorMib MODULE-IDENTITY
+    LAST-UPDATED    "202605121800Z"
+    ORGANIZATION    "PUCRS"
+    CONTACT-INFO
+            "Aluno: Matheus Robin
+             Disciplina: Gerencia de Redes de Computadores
+             Porto Alegre, RS
+             Brasil"
+    DESCRIPTION
+            "MIB para um sistema de monitoramento domestico.
+             O dispositivo monitora temperatura e umidade externas
+             e em cada comodo da residencia, controla ar condicionado
+             e umidificador, configura limites para acionamento
+             automatico e reporta falhas dos sensores."
+
+    REVISION        "202605121800Z"
+    DESCRIPTION
+            "Versao 2: adicionados grupo Fault, tabela de comodos,
+             objetos Gauge32 para metricas instantaneas, TimeTicks,
+             DisplayString, TruthValue e IpAddress."
+    REVISION        "202604081800Z"
+    DESCRIPTION
+            "Versao inicial da MIB para a atividade 5."
+    ::= { enterprises 9999 }
+
+-- =========================================================
+-- Definicao dos grupos (areas FCAPS)
+-- =========================================================
+
+homeMonitorPerformanceGroup OBJECT IDENTIFIER ::= { homeMonitorMib 1 }
+homeMonitorConfigGroup      OBJECT IDENTIFIER ::= { homeMonitorMib 2 }
+homeMonitorAccountingGroup  OBJECT IDENTIFIER ::= { homeMonitorMib 3 }
+homeMonitorFaultGroup       OBJECT IDENTIFIER ::= { homeMonitorMib 4 }
+
+-- =========================================================
+-- Grupo Performance
+-- Valores de temperatura e umidade sao expressos em decimos da
+-- unidade (ex: 253 = 25,3 C, 605 = 60,5%) para evitar uso de
+-- ponto flutuante no SNMP. Gauge32 e usado por serem metricas
+-- instantaneas que variam ao longo do tempo.
+-- =========================================================
+
+externalTemperature OBJECT-TYPE
+    SYNTAX          Gauge32
+    UNITS           "decimos de grau Celsius"
+    MAX-ACCESS      read-only
+    STATUS          current
+    DESCRIPTION
+            "Temperatura externa atual em decimos de grau Celsius.
+             Exemplo: 253 representa 25,3 C."
+    ::= { homeMonitorPerformanceGroup 1 }
+
+externalHumidity OBJECT-TYPE
+    SYNTAX          Gauge32
+    UNITS           "decimos de porcentagem"
+    MAX-ACCESS      read-only
+    STATUS          current
+    DESCRIPTION
+            "Umidade relativa externa atual em decimos de
+             porcentagem. Exemplo: 605 representa 60,5%."
+    ::= { homeMonitorPerformanceGroup 2 }
+
+systemUptime OBJECT-TYPE
+    SYNTAX          TimeTicks
+    MAX-ACCESS      read-only
+    STATUS          current
+    DESCRIPTION
+            "Tempo, em centesimos de segundo, decorrido desde a
+             ultima inicializacao do dispositivo de monitoramento."
+    ::= { homeMonitorPerformanceGroup 3 }
+
+-- ---------------------------------------------------------
+-- Tabela de comodos monitorados (objeto tabular)
+-- ---------------------------------------------------------
+
+roomTable OBJECT-TYPE
+    SYNTAX          SEQUENCE OF RoomEntry
+    MAX-ACCESS      not-accessible
+    STATUS          current
+    DESCRIPTION
+            "Tabela com os comodos monitorados pelo dispositivo.
+             Cada linha representa um comodo da residencia com seus
+             sensores de temperatura, umidade e ocupacao."
+    ::= { homeMonitorPerformanceGroup 4 }
+
+roomEntry OBJECT-TYPE
+    SYNTAX          RoomEntry
+    MAX-ACCESS      not-accessible
+    STATUS          current
+    DESCRIPTION
+            "Entrada da tabela de comodos. O indice roomIndex
+             identifica univocamente cada comodo monitorado."
+    INDEX           { roomIndex }
+    ::= { roomTable 1 }
+
+RoomEntry ::= SEQUENCE {
+    roomIndex        Integer32,
+    roomName         DisplayString,
+    roomTemperature  Gauge32,
+    roomHumidity     Gauge32,
+    roomOccupied     TruthValue
+}
+
+roomIndex OBJECT-TYPE
+    SYNTAX          Integer32 (1..65535)
+    MAX-ACCESS      not-accessible
+    STATUS          current
+    DESCRIPTION
+            "Identificador inteiro unico do comodo na tabela."
+    ::= { roomEntry 1 }
+
+roomName OBJECT-TYPE
+    SYNTAX          DisplayString (SIZE (0..32))
+    MAX-ACCESS      read-only
+    STATUS          current
+    DESCRIPTION
+            "Nome do comodo monitorado (ex: 'Sala', 'Quarto')."
+    ::= { roomEntry 2 }
+
+roomTemperature OBJECT-TYPE
+    SYNTAX          Gauge32
+    UNITS           "decimos de grau Celsius"
+    MAX-ACCESS      read-only
+    STATUS          current
+    DESCRIPTION
+            "Temperatura atual no comodo, em decimos de grau
+             Celsius. Exemplo: 234 representa 23,4 C."
+    ::= { roomEntry 3 }
+
+roomHumidity OBJECT-TYPE
+    SYNTAX          Gauge32
+    UNITS           "decimos de porcentagem"
+    MAX-ACCESS      read-only
+    STATUS          current
+    DESCRIPTION
+            "Umidade relativa atual no comodo, em decimos de
+             porcentagem. Exemplo: 482 representa 48,2%."
+    ::= { roomEntry 4 }
+
+roomOccupied OBJECT-TYPE
+    SYNTAX          TruthValue
+    MAX-ACCESS      read-only
+    STATUS          current
+    DESCRIPTION
+            "Indica se o sensor de presenca do comodo detectou
+             ocupacao no momento da consulta (true) ou nao (false)."
+    ::= { roomEntry 5 }
+
+-- =========================================================
+-- Grupo Configuration
+-- Booleanos modelados como INTEGER enum: off(0), on(1)
+-- =========================================================
+
+airConditionerState OBJECT-TYPE
+    SYNTAX          INTEGER { off(0), on(1) }
+    MAX-ACCESS      read-write
+    STATUS          current
+    DESCRIPTION
+            "Estado do ar condicionado.
+             on(1) indica ligado; off(0) indica desligado."
+    ::= { homeMonitorConfigGroup 1 }
+
+humidifierState OBJECT-TYPE
+    SYNTAX          INTEGER { off(0), on(1) }
+    MAX-ACCESS      read-write
+    STATUS          current
+    DESCRIPTION
+            "Estado do umidificador.
+             on(1) indica ligado; off(0) indica desligado."
+    ::= { homeMonitorConfigGroup 2 }
+
+setTempMax OBJECT-TYPE
+    SYNTAX          Integer32
+    UNITS           "decimos de grau Celsius"
+    MAX-ACCESS      read-write
+    STATUS          current
+    DESCRIPTION
+            "Limite maximo de temperatura para acionamento
+             automatico do ar condicionado, em decimos de grau
+             Celsius. Exemplo: 300 representa 30,0 C."
+    ::= { homeMonitorConfigGroup 3 }
+
+setTempMin OBJECT-TYPE
+    SYNTAX          Integer32
+    UNITS           "decimos de grau Celsius"
+    MAX-ACCESS      read-write
+    STATUS          current
+    DESCRIPTION
+            "Limite minimo de temperatura para desligamento
+             automatico do ar condicionado, em decimos de grau
+             Celsius. Exemplo: 220 representa 22,0 C."
+    ::= { homeMonitorConfigGroup 4 }
+
+setHumidityMax OBJECT-TYPE
+    SYNTAX          Integer32
+    UNITS           "decimos de porcentagem"
+    MAX-ACCESS      read-write
+    STATUS          current
+    DESCRIPTION
+            "Limite maximo de umidade para desligamento automatico
+             do umidificador, em decimos de porcentagem.
+             Exemplo: 700 representa 70,0%."
+    ::= { homeMonitorConfigGroup 5 }
+
+setHumidityMin OBJECT-TYPE
+    SYNTAX          Integer32
+    UNITS           "decimos de porcentagem"
+    MAX-ACCESS      read-write
+    STATUS          current
+    DESCRIPTION
+            "Limite minimo de umidade para acionamento automatico
+             do umidificador, em decimos de porcentagem.
+             Exemplo: 450 representa 45,0%."
+    ::= { homeMonitorConfigGroup 6 }
+
+deviceName OBJECT-TYPE
+    SYNTAX          DisplayString (SIZE (0..64))
+    MAX-ACCESS      read-write
+    STATUS          current
+    DESCRIPTION
+            "Nome amigavel do dispositivo de monitoramento,
+             configuravel pelo administrador."
+    ::= { homeMonitorConfigGroup 7 }
+
+deviceIpAddress OBJECT-TYPE
+    SYNTAX          IpAddress
+    MAX-ACCESS      read-only
+    STATUS          current
+    DESCRIPTION
+            "Endereco IPv4 reportado pelo dispositivo de
+             monitoramento na sua interface de gerencia."
+    ::= { homeMonitorConfigGroup 8 }
+
+-- =========================================================
+-- Grupo Accounting
+-- =========================================================
+
+airConditionerActivationCount OBJECT-TYPE
+    SYNTAX          Counter32
+    MAX-ACCESS      read-only
+    STATUS          current
+    DESCRIPTION
+            "Numero total acumulado de vezes que o ar condicionado
+             foi ligado desde o inicio da operacao."
+    ::= { homeMonitorAccountingGroup 1 }
+
+humidifierActivationCount OBJECT-TYPE
+    SYNTAX          Counter32
+    MAX-ACCESS      read-only
+    STATUS          current
+    DESCRIPTION
+            "Numero total acumulado de vezes que o umidificador
+             foi ligado desde o inicio da operacao."
+    ::= { homeMonitorAccountingGroup 2 }
+
+-- =========================================================
+-- Grupo Fault
+-- =========================================================
+
+sensorFailureAlarm OBJECT-TYPE
+    SYNTAX          TruthValue
+    MAX-ACCESS      read-only
+    STATUS          current
+    DESCRIPTION
+            "Indica se o dispositivo detectou falha em algum
+             sensor (true) ou se todos operam normalmente (false).
+             Uma falha e sinalizada, por exemplo, quando uma
+             leitura sai dos limites fisicamente plausiveis ou
+             quando o sensor deixa de responder."
+    ::= { homeMonitorFaultGroup 1 }
+
+lastAlarmDescription OBJECT-TYPE
+    SYNTAX          DisplayString (SIZE (0..128))
+    MAX-ACCESS      read-only
+    STATUS          current
+    DESCRIPTION
+            "Descricao textual do ultimo alarme registrado pelo
+             dispositivo. Retorna string vazia caso nenhum alarme
+             tenha sido registrado."
+    ::= { homeMonitorFaultGroup 2 }
+
+END
